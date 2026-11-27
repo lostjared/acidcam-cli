@@ -1,6 +1,6 @@
 # acidcam-cli
 
-Acidcam-CLI transforms videos into works of art, leveraging a vast array of filters to create unique visuals known as Acid Glitches. This tool can be utilized either as a standalone application or in conjunction with other software to foster the creation of artistic images and videos. Designed for enthusiasts and Glitch artists alike, Acidcam-CLI serves as a creative catalyst.
+Acidcam-CLI transforms videos into works of art, leveraging a vast array of filters to create unique visuals. This tool can be utilized either as a standalone application or in conjunction with other software to foster the creation of artistic images and videos. Designed for enthusiasts and Glitch artists alike, Acidcam-CLI serves as a creative catalyst.
 
 System Requirements
 For optimal performance and access to the full suite of filters, ensure your system has at least 8 GB of RAM.
