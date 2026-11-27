@@ -40,6 +40,16 @@ fi
 AC_CFLAGS=$ACIDCAM_CFLAGS
 AC_LIBS=$ACIDCAM_LIBS
 
+# MXWrite has no pkg-config file. Its exported CMake target carries optional
+# ABI-affecting CUDA definitions; require explicit matching flags here.
+AC_ARG_VAR([MXWRITE_CFLAGS], [MXWrite, FFmpeg and optional CUDA include/definition flags])
+AC_ARG_VAR([MXWRITE_LIBS], [MXWrite, FFmpeg, pthread and optional CUDA linker flags])
+AS_IF([test -z "$MXWRITE_CFLAGS" || test -z "$MXWRITE_LIBS"], [
+    AC_MSG_ERROR([Set MXWRITE_CFLAGS and MXWRITE_LIBS to match your MXWrite installation, including MXWRITE_HAS_CUDA_COPY if enabled. The recommended CMake build discovers these automatically.])
+])
+AC_SUBST([MXWRITE_CFLAGS])
+AC_SUBST([MXWRITE_LIBS])
+
 META_PATH="/usr/local"
 
 if test ${prefix} != "NONE"; then

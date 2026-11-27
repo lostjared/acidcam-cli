@@ -46,22 +46,15 @@
 #include<signal.h>
 #include<cmath>
 #include<sstream>
-#include "ffmpeg_write.h"
 
 
 extern void control_Handler(int sig);
 
 
 namespace cmd {
-std::string crf;
+EncodeOptions encode_options;
 
 using namespace cv;
-int cur_codec = 0;
-int  four_cc = 0;
-int codec_type = -1;
-int codec = 0;
-
-std::string four_cc_str = "avc1";
 //  Function below from Stack Overflow
 // https://stackoverflow.com/questions/28562401/resize-an-image-to-a-square-but-keep-aspect-ratio-c-opencv
 cv::Mat resizeKeepAspectRatio(const cv::Mat &input, const cv::Size &dstSize, const cv::Scalar &bgcolor) {
@@ -104,23 +97,7 @@ void clearCursor() {
 }
 
 std::ostream &operator<<(std::ostream &out, const File_Type &type) {
-    if(type == File_Type::MOV) {
-        switch(cur_codec) {
-            case 0:
-                break;
-            case 1:
-                out << "AVC";
-                break;
-            case 2:
-                out << "HEVC";
-                break;
-            case 3:
-                out << four_cc_str;
-                break;
-        }
-    }
-    else
-        out << "XviD";
+    out << encode_options.codec;
     return out;
 }
 
@@ -156,7 +133,6 @@ AC_Program::AC_Program() {
     skip_frames = 0;
     skip_index = 0;
     is_stretch = false;
-    cur_codec = 0;
 }
 
 AC_Program::~AC_Program() {
@@ -262,64 +238,14 @@ bool AC_Program::initProgram(const File_Type &ftype, bool visible, const std::st
     
     
     
-    codec = cur_codec;
-    std::ostringstream stream;
-    stream << aw << "x" << ah;
-    std::string res1 = stream.str();
-    stream.str("");
-    stream << fps;
-    std::string f = stream.str();
-    
-    std::string codec_;
-    if(codec_type == -1) {
-        codec_ = "libx264";
+    // MXWrite copies each RGBA buffer before returning. Block the producer so
+    // file processing never drops frames when encoding falls behind filtering.
+    encode_options.block_when_full = true;
+    if(!writer.open(output_file, aw, ah, fps, encode_options)) {
+        std::cerr << "acidcam: MXWrite could not open output: " << output_file << "\n";
+        return false;
     }
-    else if(codec_type == -2) {
-        codec_ = "libx265";
-    }
-    else
-        codec_ = "libx264";
-    
-    if(crf == "")
-        crf = "24";
-    
-    if(codec_type == -1 || codec_type == -2) {
-        file_writer = open_ffmpeg(output_file.c_str(), codec_.c_str(), res1.c_str(), res1.c_str(), f.c_str(), crf.c_str());
-    }
-    else {
-        if(file_type == File_Type::MOV) {
-            int codec;
-            switch(cur_codec) {
-                case 0:
-                    codec = VideoWriter::fourcc('m', 'p', '4', 'v');
-                    break;
-                case 1:
-                    codec = VideoWriter::fourcc('a', 'v', 'c', '1');
-                    break;
-                case 2:
-                    codec = VideoWriter::fourcc('h', 'e', 'v', '1');
-                    break;
-                case 3:
-                    codec = four_cc;
-                    break;
-                default:
-                    codec = VideoWriter::fourcc('m', 'p', '4', 'v');
-                    break;
-            }
-            writer.open(output_file, codec, fps, cv::Size(aw, ah), true);
-        }
-        else
-            writer.open(output_file, VideoWriter::fourcc('X', 'V', 'I', 'D'), fps, cv::Size(aw, ah), true);
-        if(!writer.isOpened()) {
-            std::cerr << "acidcam: Error could not open file for writing: " << output_file << "\n";
-            return false;
-        }
-        int rt_val = std::system("clear");
-        if(rt_val != 0) {
-            std::cerr << "Error: could not clear screen...\n";
-        }
-    }
-    
+
     unsigned int num_frames = capture.get(cv::CAP_PROP_FRAME_COUNT);
     
     std::string img_str;
@@ -428,7 +354,7 @@ void AC_Program::setColorMap(int m) {
 }
 
 void AC_Program::run() {
-    struct stat buf;
+    struct stat buf{};
     unsigned long frame_count_len = 0, frame_index = 0;
     unsigned int percent_now = 0;
     try {
@@ -450,7 +376,7 @@ void AC_Program::run() {
         active = true;
         
         setCursorPos(7+video_files.size()+2+filters.size(), 0);
-        if(codec_type != -1 && codec_type != -2) std::cout << "acidcam: Working frame: [0/" << frame_count_len << "] - 0% Size: 0 MB \n";
+        std::cout << "acidcam: Working frame: [0/" << frame_count_len << "] - 0% Size: 0 MB \n";
         while(active == true) {
             cv::Mat frame, temp_frame;
             if(capture.read(frame) == false) {
@@ -512,9 +438,6 @@ void AC_Program::run() {
             }
             ac::orig_frame = frame.clone();
             frame_index ++;
-            if(frame_index >= frame_count_len) {
-                break;
-            }
             for(unsigned int i = 0; i < filters.size(); ++i) {
                 ac::setSubFilter(filters[i].second);
                 ac::CallFilter(filters[i].first, frame);
@@ -541,20 +464,11 @@ void AC_Program::run() {
                 ac::filterColorKeyed(color_key, ac::orig_frame, cframe, frame);
             }
             
-            if(skip_frames == 0)
-                if(codec_type == -1 || codec_type == -2)
-                    write_ffmpeg(file_writer, frame);
-                else
-                    writer.write(frame);
-                else {
-                    if((frame_index%skip_frames)==0) {
-                        ++skip_index;
-                        if(codec_type == -1 || codec_type == -2)
-                            write_ffmpeg(file_writer, frame);
-                        else
-                            writer.write(frame);
-                    }
-                }
+            if(skip_frames == 0 || (frame_index % skip_frames) == 0) {
+                if(skip_frames != 0) ++skip_index;
+                cv::cvtColor(frame, rgba_frame, cv::COLOR_BGR2RGBA);
+                writer.write(rgba_frame.data);
+            }
             double val = frame_index;
             double size = frame_count_len;
             if(size != 0) {
@@ -576,7 +490,6 @@ void AC_Program::run() {
                         sec_fps = frame_index/fps_force;
                         seconds_ = static_cast<unsigned int>(sec_fps);
                     }
-                    if(codec_type != -1 && codec_type != -2)
                     std::cout << "acidcam: Working frame: [" << frame_index << "/" << frame_count_len << "] - " << percent_trunc << "% Size: " << ((buf.st_size/1000)/1000) << " MB - " << seconds_ << " Seconds\n";
                 }
             }
@@ -587,14 +500,14 @@ void AC_Program::run() {
             }
         }
     } catch(...) {
-        writer.release();
-        std::cerr << "acidcam: Error exception occoured..\n";
+        writer.close();
+        throw;
     }
     if(percent_now == 99) percent_now = 100;
     setCursorPos(7+video_files.size()+2+filters.size(), 0);
     
-    if(codec_type == -1 || codec_type == -2)
-        pclose(file_writer);
+    writer.close();
+    lstat(output_file.c_str(), &buf);
     
     std::cout << "acidcam: Done wrote to file [" << output_file << "] format[" << file_type << "] Size: " << ((buf.st_size/1000)/1000) << " MB\n";
 }
@@ -614,8 +527,5 @@ void AC_Program::skipFrames(unsigned int number) {
     skip_index = 0;
 }
 
-void AC_Program::setCodecMode(int c) {
-    cur_codec = c;
-}
 }
 

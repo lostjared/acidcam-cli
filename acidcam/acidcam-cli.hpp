@@ -53,14 +53,12 @@
 #if METACALL_ENABLED == 1
 #include<metacall/metacall.h>
 #endif
-#include"ffmpeg_write.h"
+#include <mxwrite.hpp>
 
 
 namespace cmd {
-    extern std::string four_cc_str;
-    extern std::string crf;
+    extern EncodeOptions encode_options;
     cv::Mat resizeKeepAspectRatio(const cv::Mat &input, const cv::Size &dstSize, const cv::Scalar &bgcolor);
-    extern int codec_type;
     enum class File_Type { MOV, AVI };
     std::ostream &operator<<(std::ostream &out, const File_Type &type);
     void setCursorPos(int y, int x);
@@ -101,7 +99,6 @@ namespace cmd {
         void setGamma(int g);
         void setSaturation(int s);
         void setColorMap(int m);
-        void setCodecMode(int c);
         void addType(AddType at_type);
         bool loadPlugin(const std::string &s);
         void callPlugin(cv::Mat &frame);
@@ -114,8 +111,8 @@ namespace cmd {
     private:
         std::string input_file, output_file, image_file_blend;
         cv::VideoCapture capture;
-        cv::VideoWriter writer;
-        FILE *file_writer;
+        Writer writer;
+        cv::Mat rgba_frame;
         std::vector<std::pair<int, int>> filters;
         bool is_visible;
         bool is_stretch;
@@ -133,10 +130,7 @@ namespace cmd {
         AddType add_type;
         double fps_force;
         unsigned int skip_frames, skip_index;
-        int cur_codec;
     };
-    extern int cur_codec;
-    extern int four_cc;
 }
 
 #endif

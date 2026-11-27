@@ -40,6 +40,9 @@
  */
 #include"acidcam-cli.hpp"
 #include<cstdlib>
+#include<getopt.h>
+#include<limits>
+#include<stdexcept>
 #include<cstring>
 #include<cctype>
 #include<dirent.h>
@@ -72,13 +75,8 @@
  -R stretch resize
  -u reszie
  -T set number of threads for mulithreaded filters
- -J set fourcc manually
- -H use HEVC x265 (if your system has it)
- -V use AVC x264
- -j second layer video file inpu
- -J x264 for x264 FFmpeg pipe
- -J x264 for x265 FFmpeg pipe
- -Q crf
+ -J codec (x264/x265 aliases accepted)
+ -Q crf/cq
  */
 cmd::AC_Program program;
 std::string secondVideoFile;
@@ -369,12 +367,39 @@ bool parseRes(const std::string &text, int &fw, int &fh) {
 
 void output_software_info(std::string name) {
     std::cout << name << " " << APP_VERSION << " filters version: " << ac::version <<
-    "\n\nCommand Line Arguments\n-l List filters\n-L list filters sorted by name\n-i input video\n-o output video\n-f filter list\n-v image visible\n-c r,g,b set colors\n-d set color index\n-p plugin\n-x list plugins in path\n-n plugin index\n-g image file for blend with image filters\n-b brightness\n-m gamma\n-s saturation\n-r colormap\n-k color key image\n-a additional videos\n-A add together frames for multiple video files.\n-C add together by scale of how many videos\n-O Use or to concat multiple videos\n-N use and to concat multiple video files.\n-X Xor frames for multiple video files.\n-e source flip video frame\n-S subfilter\n-u Resolution ex: 1920x1080\n-R stretch on resize\n-F force fps\n-I skip frames\n-T Set thread count (default is 4)\n-H use HEVC x265 (if your system has it)\n-V use AVC x264\n-J fourcc\n-j second layer video\n";
+    "\n\nCommand Line Arguments\n-l List filters\n-L list filters sorted by name\n-i input video\n-o output video\n-f filter list\n-v image visible\n-c r,g,b set colors\n-d set color index\n-p plugin\n-x list plugins in path\n-n plugin index\n-g image file for blend with image filters\n-b brightness\n-m gamma\n-s saturation\n-r colormap\n-k color key image\n-a additional videos\n-A add together frames for multiple video files.\n-C add together by scale of how many videos\n-O Use or to concat multiple videos\n-N use and to concat multiple video files.\n-X Xor frames for multiple video files.\n-e source flip video frame\n-S subfilter\n-u Resolution ex: 1920x1080\n-R stretch on resize\n-F force fps\n-I skip frames\n-T Set thread count (default is 4)\n-H use HEVC x265 (if your system has it)\n-V use AVC x264\n-J codec\n-j second layer video\n";
     
+    std::cout << "\nMXWrite encoder options (default: libx264, CRF 24)\n"
+              << "--codec name       auto, software, nvenc, or exact FFmpeg encoder name\n"
+              << "--crf n / --cq n    Quality 0-51; -Q is an alias (NVENC uses CQ)\n"
+              << "--preset name      Encoder preset (default: medium)\n"
+              << "--tune name        Encoder tuning mode\n"
+              << "--bitrate n        Target bits/second; disables built-in CRF/CQ\n"
+              << "--encoder-options \"options\"  Extra FFmpeg encoder options; may repeat\n"
+              << "--realtime         Enable low-latency encoder defaults\n"
+              << "--list-encoders    List encoders available through MXWrite\n"
+              << "--encoder-help name  List an encoder's options\n"
+              << "-J name            Codec alias; x264/x265 remain supported\n";
 #if METACALL_ENABLED
     std::cout << "-P set python script path\n";
 #endif
     
+}
+
+std::int64_t parseEncoderNumber(const char *text, const char *name,
+                                std::int64_t minimum, std::int64_t maximum) {
+    try {
+        std::string value(text);
+        if(value.empty() || value.find_first_not_of("0123456789") != std::string::npos)
+            throw std::invalid_argument("integer required");
+        const auto number = std::stoll(value);
+        if(number < minimum || number > maximum) throw std::out_of_range("range");
+        return number;
+    } catch(const std::exception &) {
+        std::cerr << "acidcam: Invalid " << name << ": " << text
+                  << "; expected integer " << minimum << "-" << maximum << "\n";
+        std::exit(EXIT_FAILURE);
+    }
 }
 
 /* main function */
@@ -387,7 +412,7 @@ int main(int argc, char **argv) {
     std::vector<std::pair<int, int>> filter_list;
     std::vector<std::pair<int, int>> col;
     bool visible = false;
-    cmd::File_Type ftype;
+    cmd::File_Type ftype = cmd::File_Type::MOV;
     int bright_ = 0, gamma_ = 0, sat_ = 0, color_m = 0;
 #if METACALL_ENABLED == 1
     metacall_log_stdio_type log_stdio = { stdout };
@@ -396,16 +421,68 @@ int main(int argc, char **argv) {
     init_metacall();
 #endif
     
-    cmd::codec_type = 1;
+    // Use the former FFmpeg pipe quality as the MXWrite default.
+    cmd::encode_options.crf = 24;
+    cmd::encode_options.codec = "libx264";
     
     if(argc > 1) {
         int opt = 0;
-        cmd::cur_codec = 0;
-        while((opt = getopt(argc, argv, "Q:Lli:o:f:vc:p:xn:hg:b:m:s:r:k:a:eS:u:CXANOF:I:RP:E:T:d:HAJ:j:")) != -1) {
+        enum { OPT_CODEC = 1000, OPT_PRESET, OPT_TUNE, OPT_BITRATE,
+               OPT_ENCODER_OPTIONS, OPT_REALTIME, OPT_LIST_ENCODERS, OPT_ENCODER_HELP };
+        const option long_options[] = {
+            {"codec", required_argument, nullptr, OPT_CODEC},
+            {"crf", required_argument, nullptr, 'Q'},
+            {"cq", required_argument, nullptr, 'Q'},
+            {"preset", required_argument, nullptr, OPT_PRESET},
+            {"tune", required_argument, nullptr, OPT_TUNE},
+            {"bitrate", required_argument, nullptr, OPT_BITRATE},
+            {"encoder-options", required_argument, nullptr, OPT_ENCODER_OPTIONS},
+            {"realtime", no_argument, nullptr, OPT_REALTIME},
+            {"list-encoders", no_argument, nullptr, OPT_LIST_ENCODERS},
+            {"encoder-help", required_argument, nullptr, OPT_ENCODER_HELP},
+            {"help", no_argument, nullptr, 'h'},
+            {nullptr, 0, nullptr, 0}
+        };
+        while((opt = getopt_long(argc, argv, "Q:Lli:o:f:vc:p:xn:hg:b:m:s:r:k:a:eS:u:CXANOF:I:RP:E:T:d:HVAJ:j:", long_options, nullptr)) != -1) {
             switch(opt) {
                 case 'Q':
-                    cmd::crf = optarg;
+                    cmd::encode_options.crf = parseEncoderNumber(optarg, "CRF/CQ", 0, 51);
                     break;
+                case OPT_PRESET:
+                    cmd::encode_options.preset = optarg;
+                    break;
+                case OPT_TUNE:
+                    cmd::encode_options.tune = optarg;
+                    break;
+                case OPT_BITRATE:
+                    cmd::encode_options.bit_rate = parseEncoderNumber(optarg, "bitrate (bits/second)", 1, std::numeric_limits<std::int64_t>::max());
+                    break;
+                case OPT_ENCODER_OPTIONS:
+                    if(!cmd::encode_options.ffmpeg_options.empty()) cmd::encode_options.ffmpeg_options += " ";
+                    cmd::encode_options.ffmpeg_options += optarg;
+                    break;
+                case OPT_REALTIME:
+                    cmd::encode_options.realtime = true;
+                    break;
+                case OPT_LIST_ENCODERS:
+                    for(const auto &encoder : available_video_encoders())
+                        std::cout << encoder.name << " (" << encoder.codec_name << ") "
+                                  << encoder.long_name << (encoder.hardware ? " [hardware]" : "") << "\n";
+                    return EXIT_SUCCESS;
+                case OPT_ENCODER_HELP: {
+                    bool found = false;
+                    for(const auto &encoder : available_video_encoders())
+                        if(encoder.name == optarg) found = true;
+                    if(!found) {
+                        std::cerr << "acidcam: Unknown encoder: " << optarg << "\n";
+                        return EXIT_FAILURE;
+                    }
+                    for(const auto &option : video_encoder_options(optarg))
+                        std::cout << option.name << " (" << option.type << ", default="
+                                  << option.default_value << ") " << option.help
+                                  << " " << option.choices << "\n";
+                    return EXIT_SUCCESS;
+                }
                 case 'j': {
                     std::string fname = optarg;
                     ac::v_cap.open(fname);
@@ -416,43 +493,21 @@ int main(int argc, char **argv) {
                 }
                     break;
                 case 'H':
-                    cmd::cur_codec = 2;
-                    program.setCodecMode(2);
+                    cmd::encode_options.codec = "libx265";
                     break;
                 case 'V':
-                    cmd::cur_codec = 2;
-                    program.setCodecMode(1);
+                    cmd::encode_options.codec = "libx264";
                     break;
+                case OPT_CODEC:
                 case 'J': {
                     std::string value = optarg;
-                    if(value.length() != 4) {
-                        std::cout << argv[0] << ": invalid fourcc...\n";
-                        exit(EXIT_FAILURE);
-                    }
-                    
-                    cmd::codec_type = -1;
-                    
-                    if(value == "x264") {
-                        cmd::codec_type = -1;
-                        cmd::cur_codec = -1;
-                        program.setCodecMode(5);
-                        cmd::four_cc_str = "x264";
-                    }
-                    else if(value == "x265") {
-                        cmd::cur_codec = -2;
-                        cmd::codec_type = -2;
-                        program.setCodecMode(5);
-                        cmd::four_cc_str = "x265";
-                    }
-                    else {
-                        cmd::four_cc_str = value;
-                        cmd::cur_codec = 3;
-                        cmd::four_cc = cv::VideoWriter::fourcc(value[0], value[1], value[2], value[3]);
-                        program.setCodecMode(3);
-                    }
-                    
-                }
+                    if(value == "x264" || value == "avc1") value = "libx264";
+                    else if(value == "x265" || value == "hev1" || value == "hvc1") value = "libx265";
+                    else if(value == "mp4v") value = "mpeg4";
+                    else if(value == "XVID" || value == "xvid") value = "libxvid";
+                    cmd::encode_options.codec = value;
                     break;
+                }
                 case 'h':
                     output_software_info(argv[0]);
                     exit(EXIT_SUCCESS);
@@ -822,6 +877,7 @@ int main(int argc, char **argv) {
     }
     catch(std::exception &e) {
         std::cerr << "acidcam: Exception: " << e.what() << "\n";
+        return EXIT_FAILURE;
     } catch(...) {
         std::cerr << "acidcam: Exception thrown...\n";
 #if METACALL_ENABLED == 1

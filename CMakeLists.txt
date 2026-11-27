@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10 FATAL_ERROR)
+cmake_minimum_required(VERSION 3.20 FATAL_ERROR)
 project(acidcam-cli LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -8,7 +8,7 @@ endif()
 message(STATUS "Build configuration: ${CMAKE_BUILD_TYPE}")
 message(STATUS "C++ Compiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -25,7 +25,6 @@ endif()
 set(SOURCE_FILES
     ${CMAKE_SOURCE_DIR}/acidcam/acidcam-cli-main.cpp
     ${CMAKE_SOURCE_DIR}/acidcam/acidcam-cli.cpp
-    ${CMAKE_SOURCE_DIR}/acidcam/ffmpeg_write.cpp
 )
 
 message(STATUS "Checking for required headers...")
@@ -52,7 +51,7 @@ endif()
 
 message(STATUS "All required system headers found")
 
-find_package(OpenCV REQUIRED)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui)
 if(NOT OpenCV_FOUND)
     message(FATAL_ERROR "OpenCV not found. Please install OpenCV development packages.")
 endif()
@@ -61,6 +60,8 @@ if(OpenCV_VERSION VERSION_LESS "3.0")
     message(FATAL_ERROR "OpenCV version ${OpenCV_VERSION} found, but version 3.0 or greater is required")
 endif()
 message(STATUS "Found OpenCV: ${OpenCV_VERSION}")
+
+find_package(MXWrite CONFIG REQUIRED)
 
 find_package(Threads REQUIRED)
 if(NOT Threads_FOUND)
@@ -100,6 +101,7 @@ target_include_directories(acidcam-cli PRIVATE
 )
 target_link_libraries(acidcam-cli PRIVATE
     ${ACIDCAM_LIBRARY}
+    MXWrite::mxwrite
     ${OpenCV_LIBS}
     Threads::Threads
     ${DL_LIBRARY}

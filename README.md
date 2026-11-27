@@ -60,11 +60,52 @@ After you do that if everything goes according to plan you can test it with:
 
 NOTE: Some of the filters that contain either a 720 or 1080 at the end require a lot of ram if you do not have enough the program will exit.
 
-If you are using a high resolution the program outputs very high bitrate video for MPEG-4. To be able to play it back you can load it into Final Cut and export as H.264, use Handbrake to lower the bitrate, or use ffmpeg. The command I use to compress 4K Acid Cam videos is:
+Video output uses the installed MXWrite library directly. Build MXWrite first,
+then build acidcam-cli with CMake 3.20+ and a C++20 compiler. MXWrite's CMake
+package supplies its FFmpeg, threading, and optional CUDA dependencies. Installs
+under `/usr/local` are discovered automatically; for another prefix, pass
+`-DCMAKE_PREFIX_PATH=/path/to/prefix` when configuring acidcam-cli.
 
-    $ ffmpeg -i "input.file.mp4" -c:v libx265 -tag:v hvc1 -crf 18 output.file.mp4
+The default encoder is `libx264` with CRF 24 and preset `medium`. Output frames
+are queued with backpressure so encoding keeps every selected frame. OpenCV
+still handles video input and filters. Output contains video only.
 
-This command will compress and retain a good deal of the files quality.
+```sh
+acidcam-cli -i input.mov -o output.mp4 -f 1,2 --codec libx265 --crf 18 --preset slow
+acidcam-cli -i input.mov -o output.mp4 -f 1 --codec h264_nvenc --cq 20 --preset p6
+acidcam-cli -i input.mov -o output.mp4 -f 1 --codec libx264 --bitrate 8000000
+acidcam-cli -i input.mov -o output.mp4 -f 1 --codec libx265 \
+  --encoder-options '-tag:v hvc1 -pix_fmt yuv420p'
+acidcam-cli --list-encoders
+acidcam-cli --encoder-help h264_nvenc
+```
+
+`--codec` accepts `auto`, `software`, `nvenc`, or an exact encoder name reported
+by `--list-encoders`. Hardware availability depends on the linked FFmpeg build,
+drivers, and device. MXWrite's policy selections can fall back to software;
+explicit encoder names follow MXWrite's encoder selection rules.
+
+`--crf`, `--cq`, and `-Q` are aliases for the same integer quality setting
+(0–51); MXWrite maps it to CQ for NVENC. Codec-specific quality ranges outside
+this convenience setting can be supplied through `--encoder-options`.
+`--bitrate` takes a positive integer in bits per second and disables built-in
+CRF/CQ. `--preset` and `--tune` are encoder-specific. `--realtime` enables
+MXWrite's low-latency defaults. `--encoder-options` accepts a quoted string of
+FFmpeg-style **encoder** options, can be repeated, and overrides corresponding
+built-in settings. It does not accept input/output filenames or general FFmpeg
+filter and audio commands.
+
+Legacy `-J x264`, `-J x265`, `-Q`, `-V` (H.264), and `-H` (HEVC) remain
+available. `-J` also accepts exact encoder names; the old FourCC aliases `avc1`,
+`hev1`, `hvc1`, `mp4v`, and `XVID` map to corresponding FFmpeg encoders. Arbitrary
+OpenCV FourCC selection has been replaced by MXWrite encoder selection. The
+separate archived `macos-static` and `windows` projects retain their old writer.
+
+For the legacy Autotools build, explicitly supply `MXWRITE_CFLAGS` and
+`MXWRITE_LIBS` from your MXWrite installation. Include FFmpeg flags and any
+CUDA flags; `MXWRITE_HAS_CUDA_COPY` must match how MXWrite was built because it
+affects the writer's class layout. CMake handles this automatically and is the
+recommended build.
 
 Remember to put quotes around arguments that use spaces for like file names etc..
 
@@ -118,11 +159,11 @@ Remember to put quotes around arguments that use spaces for like file names etc.
 
 	-T thread count for Multithreaded filters (default is 4)
 
-	-J x264 to  output as x264 (pipe to FFmpeg)
+	-J x264 [encode H.264 through MXWrite]
 
-	-J x265 to  output as x265 (pipe to FFmpeg)
+	-J x265 [encode HEVC through MXWrite]
 
-	-Q crf 
+	-Q crf [CRF/CQ quality, 0-51]
 
 	-j second layer video input
 
@@ -148,7 +189,7 @@ List of the Different Color maps you can apply with -r:
 You can also apply a color key image 
 all the pixels in the image that have the color value 255,0,255 will contain the filtered data rest of the pixels will be the same
 
-Once you have it installed you can use either .mov (quicktime) or .avi (xvid) for the filename extension.
+Use a container supported by the selected encoder, such as .mp4, .mov, or .mkv.
 
 Example:
 
