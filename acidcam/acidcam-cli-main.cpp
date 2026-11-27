@@ -346,11 +346,6 @@ void listPlugins(std::string path, std::vector<std::string> &files) {
     
 }
 
-void control_Handler(int sig) {
-	program.stop();
-    std::cout << "\nacidcam: Signal caught stopping...\n";
-}
-
 bool parseRes(const std::string &text, int &fw, int &fh) {
     auto pos = text.find("x");
     if(pos == std::string::npos)

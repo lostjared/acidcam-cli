@@ -46,10 +46,56 @@
 #include<signal.h>
 #include<cmath>
 #include<sstream>
+#include<cerrno>
+#include<cstring>
+#include<stdexcept>
 
+#if defined(__linux__) || defined(__APPLE__)
+namespace {
+volatile sig_atomic_t stop_signal = 0;
 
-extern void control_Handler(int sig);
+void requestStop(int signal) {
+    stop_signal = signal;
+}
 
+// Keep the handlers installed until the writer has finished flushing, then
+// restore the caller's handlers, including when processing throws.
+class ShutdownSignals {
+public:
+    ShutdownSignals() {
+        stop_signal = 0;
+        struct sigaction action{};
+        sigemptyset(&action.sa_mask);
+        action.sa_handler = requestStop;
+        action.sa_flags = SA_RESTART;
+        for(int signal : signals) {
+            if(sigaction(signal, &action, &previous[installed]) == -1) {
+                const int error = errno;
+                restore();
+                throw std::runtime_error(std::string("Cannot install shutdown signal handler: ") + std::strerror(error));
+            }
+            ++installed;
+        }
+    }
+
+    ~ShutdownSignals() { restore(); }
+    ShutdownSignals(const ShutdownSignals &) = delete;
+    ShutdownSignals &operator=(const ShutdownSignals &) = delete;
+
+private:
+    void restore() {
+        while(installed > 0) {
+            --installed;
+            sigaction(signals[installed], &previous[installed], nullptr);
+        }
+    }
+
+    const int signals[3] = {SIGINT, SIGTERM, SIGHUP};
+    struct sigaction previous[3]{};
+    int installed = 0;
+};
+}
+#endif
 
 namespace cmd {
 EncodeOptions encode_options;
@@ -354,6 +400,9 @@ void AC_Program::setColorMap(int m) {
 }
 
 void AC_Program::run() {
+#if defined(__linux__) || defined(__APPLE__)
+    ShutdownSignals shutdown_signals;
+#endif
     struct stat buf{};
     unsigned long frame_count_len = 0, frame_index = 0;
     unsigned int percent_now = 0;
@@ -363,14 +412,6 @@ void AC_Program::run() {
         if(colorkey_set == true && !color_image.empty()) {
         }
         frame_count_len = capture.get(cv::CAP_PROP_FRAME_COUNT);
-        struct sigaction sa;
-        sigemptyset(&sa.sa_mask);
-        sa.sa_flags = 0;
-        sa.sa_handler = control_Handler;
-        if(sigaction(SIGINT, &sa, 0) == -1) {
-            std::cerr << "Error on sigaction:\n";
-            exit(EXIT_FAILURE);
-        }
         if(is_visible)
             cv::namedWindow("acidcam_cli");
         active = true;
@@ -378,6 +419,14 @@ void AC_Program::run() {
         setCursorPos(7+video_files.size()+2+filters.size(), 0);
         std::cout << "acidcam: Working frame: [0/" << frame_count_len << "] - 0% Size: 0 MB \n";
         while(active == true) {
+#if defined(__linux__) || defined(__APPLE__)
+            if(stop_signal != 0) {
+                stop();
+                std::cout << "\nacidcam: Signal " << stop_signal
+                          << " received; finalizing video...\n";
+                break;
+            }
+#endif
             cv::Mat frame, temp_frame;
             if(capture.read(frame) == false) {
                 break;

@@ -70,6 +70,11 @@ The default encoder is `libx264` with CRF 24 and preset `medium`. Output frames
 are queued with backpressure so encoding keeps every selected frame. OpenCV
 still handles video input and filters. Output contains video only.
 
+On Linux and macOS, press Ctrl+C (SIGINT) to stop processing after the current
+frame and save the video written so far. SIGTERM and SIGHUP also request a
+graceful stop. Allow the program to finish flushing queued frames and closing
+the output file before opening it. SIGKILL cannot save or finalize the output.
+
 ```sh
 acidcam-cli -i input.mov -o output.mp4 -f 1,2 --codec libx265 --crf 18 --preset slow
 acidcam-cli -i input.mov -o output.mp4 -f 1 --codec h264_nvenc --cq 20 --preset p6
